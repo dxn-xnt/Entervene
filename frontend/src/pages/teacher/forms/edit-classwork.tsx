@@ -317,7 +317,9 @@ export default function EditClassworkModal({
 
   const [dueDateError, setDueDateError] = useState("");
   const setFormError = (msg: string) => {
-    toast.error({ title: msg });
+    const trimmed = msg.trim();
+    if (!trimmed) return;
+    toast.error({ title: trimmed });
   };
 
   useEffect(() => {
@@ -664,29 +666,27 @@ export default function EditClassworkModal({
   const addEditMaterials = (files: FileList | null) => {
     if (!files) return;
     const selectedFiles = Array.from(files);
-    setEditMaterials((current) => {
-      const existing = new Set(
-        current.map((file) => `${file.name}-${file.size}`),
-      );
-      const next = [
-        ...current,
-        ...selectedFiles.filter(
-          (file) => !existing.has(`${file.name}-${file.size}`),
-        ),
-      ];
-      const savedAttachments = currentClasswork?.attachments ?? [];
-      const invalid = validateAttachmentSelection(
-        next,
-        savedAttachments.length,
-        savedAttachments.reduce((total, attachment) => total + Number(attachment.file_size || 0), 0),
-      );
-      if (invalid) {
-        setFormError(invalid);
-        return current;
-      }
-      setFormError("");
-      return next;
-    });
+    const existing = new Set(
+      editMaterials.map((file) => `${file.name}-${file.size}`),
+    );
+    const next = [
+      ...editMaterials,
+      ...selectedFiles.filter(
+        (file) => !existing.has(`${file.name}-${file.size}`),
+      ),
+    ];
+    const savedAttachments = currentClasswork?.attachments ?? [];
+    const invalid = validateAttachmentSelection(
+      next,
+      savedAttachments.length,
+      savedAttachments.reduce((total, attachment) => total + Number(attachment.file_size || 0), 0),
+    );
+    if (invalid) {
+      setFormError(invalid);
+      return;
+    }
+    setUploadNotice("");
+    setEditMaterials(next);
   };
 
   const removeEditMaterial = (index: number) => {
@@ -1376,7 +1376,9 @@ export default function EditClassworkModal({
         );
       } else {
         setFormError(
-          err instanceof Error ? err.message : "Unable to update classwork.",
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : "Unable to update classwork.",
         );
       }
     } finally {

@@ -26,6 +26,7 @@ interface AttachmentDisplayProps {
   downloadUrl?: (attachmentId: number) => string;
   type?: "classwork" | "lesson" | "submission";
   action?: React.ReactNode | ((attachment: Attachment, index: number) => React.ReactNode);
+  hideVideoCardDownload?: boolean;
 }
 
 function formatFileSize(bytes: number): string {
@@ -45,6 +46,7 @@ export default function AttachmentDisplay({
   downloadUrl,
   type = "classwork",
   action,
+  hideVideoCardDownload = false,
 }: AttachmentDisplayProps) {
   const [selectedDocument, setSelectedDocument] = useState<{
     blob: Blob;
@@ -500,7 +502,7 @@ export default function AttachmentDisplay({
                       </a>
                     </Button>
                   )}
-                  {url && (
+                  {url && !(hideVideoCardDownload && isVideoFile) && (
                     <Button
                       size="sm"
                       autoIcon={false}

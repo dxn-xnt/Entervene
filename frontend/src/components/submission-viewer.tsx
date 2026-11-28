@@ -185,6 +185,7 @@ export default function SubmissionViewer({
                 attachments={submission.attachments}
                 type="submission"
                 action={resubmitButton}
+                hideVideoCardDownload
                 downloadUrl={(attachmentId) =>
                   `${API_URL}/api/v1/submissions/${submission.submission_id}/attachments/${attachmentId}/download`
                 }

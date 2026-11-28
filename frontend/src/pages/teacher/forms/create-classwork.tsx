@@ -384,8 +384,9 @@ export default function CreateClassworkModal({
   }, []);
 
   const setFormError = (msg: string) => {
-    if (!msg) return;
-    toast.error({ title: msg });
+    const trimmed = msg.trim();
+    if (!trimmed) return;
+    toast.error({ title: trimmed });
   };
 
   const selectedSubjectLoads = useMemo(() => {
@@ -407,24 +408,22 @@ export default function CreateClassworkModal({
   const addMaterials = (files: FileList | null) => {
     if (!files) return;
     const selectedFiles = Array.from(files);
-    setMaterials((current) => {
-      const existing = new Set(
-        current.map((file) => `${file.name}-${file.size}`),
-      );
-      const next = [
-        ...current,
-        ...selectedFiles.filter(
-          (file) => !existing.has(`${file.name}-${file.size}`),
-        ),
-      ];
-      const invalid = validateAttachmentSelection(next);
-      if (invalid) {
-        setFormError(invalid);
-        return current;
-      }
-      setFormError("");
-      return next;
-    });
+    const existing = new Set(
+      materials.map((file) => `${file.name}-${file.size}`),
+    );
+    const next = [
+      ...materials,
+      ...selectedFiles.filter(
+        (file) => !existing.has(`${file.name}-${file.size}`),
+      ),
+    ];
+    const invalid = validateAttachmentSelection(next);
+    if (invalid) {
+      setFormError(invalid);
+      return;
+    }
+    setUploadNotice("");
+    setMaterials(next);
   };
 
   const removeMaterial = (index: number) => {
@@ -823,7 +822,9 @@ export default function CreateClassworkModal({
         );
       } else {
         const message =
-          err instanceof Error ? err.message : "Unable to create classwork.";
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : "Unable to create classwork.";
         setFormError(message);
       }
     } finally {
