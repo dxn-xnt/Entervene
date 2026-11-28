@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import AttachmentDisplay from "./attachment-display";
+import SubmissionViewer from "./submission-viewer";
 import {
   LOCAL_VIDEO_PREVIEW_UNAVAILABLE_MESSAGE,
   STORED_VIDEO_PLAYBACK_ERROR_MESSAGE,
@@ -128,5 +129,60 @@ describe("Phase 3 video preview, codec fallback, and memory-efficient download",
 
     expect(api.isUploadCancelledError(new DOMException("Upload cancelled.", "AbortError"))).toBe(true);
     expect(api.isUploadCancelledError(new Error("Network error"))).toBe(false);
+  });
+
+  it("hides standalone Download on student submitted video cards while retaining Preview, Resubmit, document Download, and modal Download", async () => {
+    render(
+      <SubmissionViewer
+        assignmentId={42}
+        allowLateSubmissions
+        submission={{
+          submission_id: 77,
+          status: "submitted",
+          submitted_at: "2026-11-28T10:00:00Z",
+          attempt_count: 1,
+          attachments: [
+            {
+              submission_attachment_id: 201,
+              file_name: "student-demo.mp4",
+              file_type: "video/mp4",
+              file_size: 12_500_000,
+            },
+            {
+              submission_attachment_id: 202,
+              file_name: "student-notes.pdf",
+              file_type: "application/pdf",
+              file_size: 250_000,
+            },
+          ],
+        }}
+      />,
+    );
+
+    // Video card retains Preview & Resubmit but hides standalone Download.
+    const videoCard = screen.getByTitle("student-demo.mp4").closest(".flex-col");
+    expect(videoCard).toBeTruthy();
+    expect(within(videoCard as HTMLElement).getByText("Preview")).toBeTruthy();
+    expect(within(videoCard as HTMLElement).getByRole("button", { name: /^Resubmit$/i })).toBeTruthy();
+    expect(within(videoCard as HTMLElement).queryByRole("button", { name: /download/i })).toBeNull();
+
+    // Document card retains standalone Download.
+    const docCard = screen.getByTitle("student-notes.pdf").closest(".flex-col");
+    expect(docCard).toBeTruthy();
+    expect(within(docCard as HTMLElement).getByRole("button", { name: /download/i })).toBeTruthy();
+
+    // Video preview modal retains Download in the footer and Download video in the codec fallback.
+    fireEvent.click(within(videoCard as HTMLElement).getByText("Preview"));
+    const videoEl = await waitFor(() => {
+      const el = document.querySelector("video");
+      expect(el).toBeTruthy();
+      return el as HTMLVideoElement;
+    });
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: /^Download$/i })).toBeTruthy();
+
+    fireEvent.error(videoEl);
+    expect(await screen.findByText(STORED_VIDEO_PLAYBACK_ERROR_MESSAGE)).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: /download video/i })).toBeTruthy();
   });
 });
