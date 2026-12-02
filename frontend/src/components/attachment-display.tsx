@@ -504,6 +504,7 @@ export default function AttachmentDisplay({
                   )}
                   {url && !(hideVideoCardDownload && isVideoFile) && (
                     <Button
+                      type="button"
                       size="sm"
                       autoIcon={false}
                       onClick={() => handleDownload(attachment)}
