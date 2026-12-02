@@ -1219,7 +1219,7 @@ export default function CreateClassworkModal({
                     disabled={isCreating}
                   />
 
-                  <Field label="Upload Material">
+                  <Field as="div" label="Upload Material">
                     {materials.length === 0 ? (
                       <Empty className="shadow-md rounded! hover:shadow-none transition-shadow">
                         <EmptyHeader>
@@ -1509,6 +1509,7 @@ export default function CreateClassworkModal({
                       {selectedSubjectLoads.length > 0 && (
                         <div className="flex items-center justify-end -mt-8 mb-2">
                           <Button
+                            type="button"
                             size="sm"
                             className="shadow-none -mt-1"
                             autoIcon={false}
@@ -1654,12 +1655,13 @@ export default function CreateClassworkModal({
 
         <Dialog.Footer position="fixed" variant="default">
           <div className="flex flex-row w-full justify-between">
-            <Button variant="outline" onClick={onClose} className="gap-2">
+            <Button type="button" variant="outline" onClick={onClose} className="gap-2">
               <X className="size-4" />
               Close
             </Button>
             <div className="flex flex-row gap-3">
               <Button
+                type="button"
                 variant="outline"
                 onClick={() => {
                   if (createStep === "details") {
@@ -1677,6 +1679,7 @@ export default function CreateClassworkModal({
 
               {createStep === "details" ? (
                 <Button
+                  type="button"
                   onClick={goToAssignStep}
                   disabled={isCreating}
                   className="gap-2"
@@ -1686,6 +1689,7 @@ export default function CreateClassworkModal({
                 </Button>
               ) : (
                 <Button
+                  type="button"
                   autoIcon={false}
                   onClick={handleCreateClasswork}
                   disabled={isCreating}

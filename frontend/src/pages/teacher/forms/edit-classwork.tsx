@@ -187,9 +187,11 @@ export default function EditClassworkModal({
     "submitted" | null
   >(null);
   const [editMaterials, setEditMaterials] = useState<File[]>([]);
+  const [removedAttachmentIds, setRemovedAttachmentIds] = useState<number[]>([]);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadNotice, setUploadNotice] = useState("");
   const uploadAbortRef = useRef<AbortController | null>(null);
+  const saveInFlightRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -200,9 +202,6 @@ export default function EditClassworkModal({
   const [referenceLinks, setReferenceLinks] = useState<ReferenceLinkDraft[]>(
     () => editReferenceLinks(classwork),
   );
-  const [removingAttachmentId, setRemovingAttachmentId] = useState<
-    number | null
-  >(null);
   const [loads, setLoads] = useState<TeacherClassLoad[]>([]);
   const [selectedClassIds, setSelectedClassIds] = useState<number[]>(
     () => classwork.assignments?.map((assignment) => assignment.class_id) ?? [],
@@ -409,6 +408,7 @@ export default function EditClassworkModal({
       classwork.linked_lessons?.map((lesson) => lesson.lesson_id) ?? [],
     );
     setEditMaterials([]);
+    setRemovedAttachmentIds([]);
     setReferenceLinks(editReferenceLinks(classwork));
     setRubricConfirmation(null);
     setQuizRevealConfirmation(false);
@@ -695,37 +695,10 @@ export default function EditClassworkModal({
     );
   };
 
-  const removeSelectedAttachment = async (attachmentId: number) => {
-    if (!currentClasswork) return;
-
-    setRemovingAttachmentId(attachmentId);
-    try {
-      const response = await apiFetch(
-        `/api/v1/classwork-assignments/classwork/${currentClasswork.classwork_id}/attachments/${attachmentId}`,
-        { method: "DELETE" },
-      );
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body.detail || "Unable to remove classwork material.");
-      }
-
-      const updated = {
-        ...currentClasswork,
-        attachments: currentClasswork.attachments.filter(
-          (attachment) => attachment.classwork_attachment_id !== attachmentId,
-        ),
-      };
-      setCurrentClasswork(updated);
-      onSuccess(updated);
-    } catch (err) {
-      setFormError(
-        err instanceof Error
-          ? err.message
-          : "Unable to remove classwork material.",
-      );
-    } finally {
-      setRemovingAttachmentId(null);
-    }
+  const removeSelectedAttachment = (attachmentId: number) => {
+    setRemovedAttachmentIds((current) =>
+      current.includes(attachmentId) ? current : [...current, attachmentId],
+    );
   };
 
   const draftValues = (draft: EditDraft, levels: ActivityRubricLevel[]) => {
@@ -771,6 +744,7 @@ export default function EditClassworkModal({
         classwork.linked_lessons?.map((item) => item.lesson_id) ?? [],
       ),
       files: [],
+      removedAttachmentIds: [],
       referenceLinks: editReferenceLinks(classwork),
       recipientScope: initialRecipientScope,
     },
@@ -793,6 +767,7 @@ export default function EditClassworkModal({
         file.lastModified,
         file.type,
       ]),
+      removedAttachmentIds: unorderedValues(removedAttachmentIds),
       referenceLinks,
       recipientScope,
     },
@@ -801,7 +776,7 @@ export default function EditClassworkModal({
     options: { rubricConfirmed?: boolean; quizRevealConfirmed?: boolean } = {},
   ) => {
     const { rubricConfirmed = false, quizRevealConfirmed = false } = options;
-    if (!currentClasswork || !editDraft) return;
+    if (!currentClasswork || !editDraft || saveInFlightRef.current) return;
     if (!changes.guardChanges()) return;
 
     const isReading = isReadingType(editDraft.classwork_type);
@@ -1035,13 +1010,9 @@ export default function EditClassworkModal({
         editDraft.allow_late_submissions !==
           initialDraft.allow_late_submissions ||
         publishValue !== (draftOnly ? false : initialDraft.is_published));
-    const shouldRunClassworkUpdate =
-      classworkDetailsChanged ||
-      (!assignmentSettingsChanged &&
-        !quizConfigurationChanged &&
-        !quizResultsChanged &&
-        editMaterials.length === 0);
+    const shouldRunClassworkUpdate = classworkDetailsChanged;
 
+    saveInFlightRef.current = true;
     setIsSavingEdit(true);
     const preUploadAttachmentIds = new Set(
       (currentClasswork.attachments ?? []).map((att) => att.classwork_attachment_id),
@@ -1275,13 +1246,13 @@ export default function EditClassworkModal({
         updated = { ...updated, show_scores: savedResults.show_scores };
       }
 
+      const uploadedAttachments: ClassworkAttachment[] = [];
       // If there are pending materials to upload, upload them
       if (editMaterials.length > 0) {
         setUploadNotice("");
         setUploadProgress(0);
         const controller = new AbortController();
         uploadAbortRef.current = controller;
-        const uploadedAttachments: ClassworkAttachment[] = [];
         for (let i = 0; i < editMaterials.length; i++) {
           const material = editMaterials[i];
           const formData = new FormData();
@@ -1325,6 +1296,62 @@ export default function EditClassworkModal({
         setEditMaterials([]);
         setUploadProgress(null);
       }
+      if (uploadedAttachments.length > 0) {
+        updated = {
+          ...updated,
+          attachments: [
+            ...(updated.attachments ?? currentClasswork.attachments),
+            ...uploadedAttachments,
+          ],
+        };
+      }
+
+      // Destructive changes run last. If a pending upload fails, every
+      // previously saved attachment remains intact for a safe retry.
+      const successfullyRemovedIds: number[] = [];
+      for (const attachmentId of removedAttachmentIds) {
+        const deleteResponse = await apiFetch(
+          `/api/v1/classwork-assignments/classwork/${currentClasswork.classwork_id}/attachments/${attachmentId}`,
+          { method: "DELETE" },
+        );
+        if (!deleteResponse.ok) {
+          const body = await deleteResponse.json().catch(() => ({}));
+          if (
+            successfullyRemovedIds.length > 0 ||
+            uploadedAttachments.length > 0
+          ) {
+            const removed = new Set(successfullyRemovedIds);
+            const partiallyUpdated = {
+              ...updated,
+              attachments: (updated.attachments ?? currentClasswork.attachments).filter(
+                (attachment) =>
+                  !removed.has(attachment.classwork_attachment_id),
+              ),
+            };
+            setCurrentClasswork(partiallyUpdated);
+            onSuccess(partiallyUpdated);
+            setRemovedAttachmentIds((current) =>
+              current.filter((id) => !removed.has(id)),
+            );
+          }
+          throw new Error(
+            typeof body.detail === "string"
+              ? `${successfullyRemovedIds.length > 0 || uploadedAttachments.length > 0 ? "Some attachment changes were saved. " : ""}${body.detail}`
+              : "Unable to remove classwork material.",
+          );
+        }
+        successfullyRemovedIds.push(attachmentId);
+      }
+      if (successfullyRemovedIds.length > 0) {
+        const removed = new Set(successfullyRemovedIds);
+        updated = {
+          ...updated,
+          attachments: (updated.attachments ?? currentClasswork.attachments).filter(
+            (attachment) => !removed.has(attachment.classwork_attachment_id),
+          ),
+        };
+      }
+      setRemovedAttachmentIds([]);
 
       const refreshed = await apiFetch(
         `/api/v1/classwork-assignments/classwork/${currentClasswork.classwork_id}`,
@@ -1384,6 +1411,7 @@ export default function EditClassworkModal({
     } finally {
       uploadAbortRef.current = null;
       setUploadProgress(null);
+      saveInFlightRef.current = false;
       setIsSavingEdit(false);
     }
   };
@@ -1680,8 +1708,13 @@ export default function EditClassworkModal({
                     disabled={isSavingEdit}
                   />
 
-                  <Field label="Upload Material">
-                    {currentClasswork.attachments.length === 0 &&
+                  <Field as="div" label="Upload Material">
+                    {currentClasswork.attachments.filter(
+                      (attachment) =>
+                        !removedAttachmentIds.includes(
+                          attachment.classwork_attachment_id,
+                        ),
+                    ).length === 0 &&
                       editMaterials.length === 0 ? (
                       <Empty className="shadow-md hover:shadow-none transition-shadow rounded!">
                         <EmptyHeader>
@@ -1720,7 +1753,14 @@ export default function EditClassworkModal({
                       </Empty>
                     ) : (
                       <div className="w-full flex flex-wrap gap-3">
-                        {currentClasswork.attachments.map((attachment) => {
+                        {currentClasswork.attachments
+                          .filter(
+                            (attachment) =>
+                              !removedAttachmentIds.includes(
+                                attachment.classwork_attachment_id,
+                              ),
+                          )
+                          .map((attachment) => {
                           const video = isVideoFile({
                             name: attachment.file_name,
                             type: attachment.file_type ?? "",
@@ -1746,9 +1786,7 @@ export default function EditClassworkModal({
                                           )
                                         }
                                         disabled={
-                                          isSavingEdit ||
-                                          removingAttachmentId ===
-                                          attachment.classwork_attachment_id
+                                          isSavingEdit
                                         }
                                         className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-black bg-white text-black hover:bg-destructive hover:text-white transition-colors cursor-pointer disabled:cursor-not-allowed"
                                         aria-label={`Remove ${attachment.file_name}`}
@@ -1775,8 +1813,7 @@ export default function EditClassworkModal({
                                   fileName={attachment.file_name}
                                   downloadPath={`${API_URL}/api/v1/classwork-assignments/classwork/${currentClasswork.classwork_id}/attachments/${attachment.classwork_attachment_id}/download`}
                                   disabled={
-                                    isSavingEdit ||
-                                    removingAttachmentId === attachment.classwork_attachment_id
+                                    isSavingEdit
                                   }
                                 />
                               )}
@@ -1840,7 +1877,7 @@ export default function EditClassworkModal({
                               event.target.value = "";
                             }}
                             disabled={
-                              isSavingEdit || removingAttachmentId !== null
+                              isSavingEdit
                             }
                             className="hidden"
                           />
@@ -2357,6 +2394,7 @@ export default function EditClassworkModal({
                       {selectedSubjectLoads.length > 0 && (
                         <div className="flex items-center justify-end -mt-8 mb-2">
                           <Button
+                            type="button"
                             size="sm"
                             className="shadow-none -mt-1"
                             autoIcon={false}
@@ -2455,6 +2493,7 @@ export default function EditClassworkModal({
               <NoChangesMessage message={changes.noChangesMessage} />
               <div className="flex w-full justify-end gap-2">
                 <Button
+                  type="button"
                   variant="outline"
                   onClick={onClose}
                   disabled={isSavingEdit}
@@ -2463,11 +2502,11 @@ export default function EditClassworkModal({
                   Cancel
                 </Button>
                 <Button
+                  type="button"
                   variant="default"
                   onClick={() => void saveClassworkEdit()}
                   disabled={
                     isSavingEdit ||
-                    removingAttachmentId !== null ||
                     !changes.hasChanges
                   }
                   className="cursor-pointer"
@@ -2503,6 +2542,7 @@ export default function EditClassworkModal({
             </div>
             <Dialog.Footer className="mt-0">
               <RetroButton
+                type="button"
                 variant="outline"
                 onClick={() => setRubricConfirmation(null)}
                 disabled={isSavingEdit}
@@ -2510,6 +2550,7 @@ export default function EditClassworkModal({
                 Cancel
               </RetroButton>
               <RetroButton
+                type="button"
                 onClick={() => {
                   setRubricConfirmation(null);
                   void saveClassworkEdit({ rubricConfirmed: true });
@@ -2542,6 +2583,7 @@ export default function EditClassworkModal({
             </div>
             <Dialog.Footer className="mt-0">
               <RetroButton
+                type="button"
                 variant="outline"
                 onClick={() => setQuizRevealConfirmation(false)}
                 disabled={isSavingEdit}
@@ -2549,6 +2591,7 @@ export default function EditClassworkModal({
                 Cancel
               </RetroButton>
               <RetroButton
+                type="button"
                 onClick={() => {
                   setQuizRevealConfirmation(false);
                   void saveClassworkEdit({ quizRevealConfirmed: true });
